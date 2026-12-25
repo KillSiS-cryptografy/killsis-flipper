@@ -1,0 +1,2 @@
+REM lock this PC
+GUI l

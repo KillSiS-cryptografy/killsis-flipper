@@ -1,0 +1,7 @@
+REM benign demo, dry-run by default
+GUI r
+DELAY 500
+STRING notepad
+ENTER
+DELAY 800
+STRING Hello from KillSiS Flipper
