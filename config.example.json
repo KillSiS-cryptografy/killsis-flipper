@@ -1,0 +1,201 @@
+{
+  "library_dir": "captures",
+  "demo_seed": 1337,
+  "subghz": {
+    "frequencies_hz": [
+      315000000,
+      433920000,
+      868350000,
+      915000000
+    ],
+    "legal_note": "Transmit only on bands and power levels legal in your country, and only to devices you own.",
+    "pulse_tolerance": 0.45
+  },
+  "hardware": {
+    "scan_timeout_sec": 4,
+    "modules": {
+      "subghz": {
+        "label": "Sub-GHz",
+        "needs": "ANTENNA",
+        "part": "CC1101 module + 433 MHz antenna (or 868/915 MHz antenna for those bands)",
+        "price": "8-15 EUR",
+        "match": [
+          "cc1101",
+          "subghz",
+          "rf bridge"
+        ],
+        "demo": true
+      },
+      "spectrum": {
+        "label": "Spectrum (receive only)",
+        "needs": "ANTENNA",
+        "part": "RTL-SDR dongle + telescopic antenna",
+        "price": "25-35 EUR",
+        "match": [
+          "rtl2838",
+          "rtl-sdr",
+          "realtek semiconductor corp. rtl"
+        ],
+        "demo": true
+      },
+      "nfc": {
+        "label": "NFC 13.56 MHz",
+        "needs": "ADAPTER",
+        "part": "PN532 NFC reader module (USB-UART or I2C)",
+        "price": "8-14 EUR",
+        "match": [
+          "pn532",
+          "acr122",
+          "acr125"
+        ],
+        "demo": true
+      },
+      "rfid": {
+        "label": "RFID 125 kHz",
+        "needs": "ANTENNA",
+        "part": "RDM6300 125 kHz reader + coil antenna",
+        "price": "5-9 EUR",
+        "match": [
+          "rdm6300",
+          "em4100 reader"
+        ],
+        "demo": true
+      },
+      "infrared": {
+        "label": "Infrared",
+        "needs": "ADAPTER",
+        "part": "IR LED + TSOP38238 receiver on a USB serial blaster / Arduino",
+        "price": "3-8 EUR",
+        "match": [
+          "ir blaster",
+          "tsop",
+          "infrared transceiver"
+        ],
+        "demo": true
+      },
+      "ibutton": {
+        "label": "iButton",
+        "needs": "ADAPTER",
+        "part": "DS9490R USB iButton adapter or probe + DS2401 reader",
+        "price": "10-25 EUR",
+        "match": [
+          "ds9490",
+          "ibutton",
+          "dallas usb"
+        ],
+        "demo": true
+      },
+      "gpio": {
+        "label": "GPIO / UART / I2C / SPI",
+        "needs": "ADAPTER",
+        "part": "USB-UART adapter (CP2102/CH340/FT232) or Raspberry Pi Pico / ESP32 dev board",
+        "price": "3-10 EUR",
+        "match": [
+          "cp210",
+          "ch340",
+          "ch341",
+          "ft232",
+          "usb-serial",
+          "usb serial"
+        ],
+        "demo": true
+      },
+      "badusb": {
+        "label": "BadUSB",
+        "needs": "ADAPTER",
+        "part": "None for dry-run on this PC. Real HID injection needs a board with native USB HID (RP2040 / Arduino Pro Micro / ESP32-S3)",
+        "price": "5-12 EUR",
+        "match": [
+          "rp2040",
+          "pro micro",
+          "esp32-s3"
+        ],
+        "demo": true
+      },
+      "bluetooth": {
+        "label": "Bluetooth LE",
+        "needs": "ANTENNA",
+        "part": "Built-in Bluetooth or USB BLE dongle; ESP32 dev board for raw advertisement work",
+        "price": "0-10 EUR",
+        "match": [
+          "bluetooth",
+          "esp32"
+        ],
+        "demo": true
+      },
+      "wifi": {
+        "label": "WiFi",
+        "needs": "ANTENNA",
+        "part": "Built-in WiFi card for scanning; ESP32 dev board for raw 802.11 work",
+        "price": "0-10 EUR",
+        "match": [
+          "wireless",
+          "802.11",
+          "esp32",
+          "wlan"
+        ],
+        "demo": true
+      }
+    }
+  },
+  "nfc": {
+    "default_keys": [
+      "FFFFFFFFFFFF",
+      "A0A1A2A3A4A5",
+      "D3F7D3F7D3F7",
+      "000000000000",
+      "B0B1B2B3B4B5"
+    ]
+  },
+  "badusb": {
+    "type_delay_ms": 12,
+    "allowed_commands": [
+      "REM",
+      "STRING",
+      "STRINGLN",
+      "DELAY",
+      "ENTER",
+      "TAB",
+      "ESC",
+      "GUI",
+      "WINDOWS",
+      "CTRL",
+      "CONTROL",
+      "ALT",
+      "SHIFT",
+      "UP",
+      "DOWN",
+      "LEFT",
+      "RIGHT",
+      "SPACE",
+      "BACKSPACE",
+      "DELETE",
+      "HOME",
+      "END",
+      "F1",
+      "F2",
+      "F3",
+      "F4",
+      "F5",
+      "F6",
+      "F7",
+      "F8",
+      "F9",
+      "F10",
+      "F11",
+      "F12",
+      "REPEAT",
+      "DEFAULT_DELAY",
+      "DEFAULTDELAY"
+    ]
+  },
+  "totp": {
+    "digits": 6,
+    "period": 30,
+    "algorithm": "sha1"
+  },
+  "password": {
+    "length": 20,
+    "symbols": "!@#$%^&*()-_=+[]{}"
+  }
+}
