@@ -17,12 +17,16 @@
       "subghz": {
         "label": "Sub-GHz",
         "needs": "ANTENNA",
-        "part": "CC1101 module + 433 MHz antenna (or 868/915 MHz antenna for those bands)",
+        "part": "CC1101 module + 433 MHz antenna (or 868/915 MHz) wired to an ESP32/Arduino running firmware/ from this repo",
         "price": "8-15 EUR",
         "match": [
           "cc1101",
           "subghz",
-          "rf bridge"
+          "rf bridge",
+          "esp32",
+          "arduino",
+          "cp210",
+          "ch340"
         ],
         "demo": true
       },
@@ -64,7 +68,7 @@
       "infrared": {
         "label": "Infrared",
         "needs": "ADAPTER",
-        "part": "IR LED + TSOP38238 receiver on a USB serial blaster / Arduino",
+        "part": "IR LED (+ TSOP38238 receiver for learning) on the ESP32/Arduino bridge from firmware/",
         "price": "3-8 EUR",
         "match": [
           "ir blaster",
@@ -197,5 +201,44 @@
   "password": {
     "length": 20,
     "symbols": "!@#$%^&*()-_=+[]{}"
+  },
+  "bridge": {
+    "port": "auto",
+    "baud": 115200,
+    "timeout_sec": 3,
+    "capture_timeout_sec": 30,
+    "chunk_timings": 64,
+    "match": [
+      "cp210",
+      "ch340",
+      "ch341",
+      "ft232",
+      "usb-serial",
+      "usb serial",
+      "esp32",
+      "arduino",
+      "cc1101",
+      "rf bridge"
+    ],
+    "confirm_before_tx": true,
+    "remember_tx_confirm": true,
+    "tx_confirm_file": ".killsis_tx_confirmed",
+    "tx_band_mode": "block",
+    "allowed_tx_bands_hz": [
+      [
+        433050000,
+        434790000
+      ],
+      [
+        868000000,
+        868600000
+      ],
+      [
+        869700000,
+        870000000
+      ]
+    ],
+    "repeat": 3,
+    "gap_ms": 120
   }
 }

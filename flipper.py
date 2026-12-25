@@ -29,11 +29,11 @@ DEFAULTS = {
     "hardware": {
         "scan_timeout_sec": 4,
         "modules": {
-            "subghz": {"label": "Sub-GHz", "needs": "ANTENNA", "part": "CC1101 module + 433 MHz antenna (or 868/915 MHz antenna for those bands)", "price": "8-15 EUR", "match": ["cc1101", "subghz", "rf bridge"], "demo": True},
+            "subghz": {"label": "Sub-GHz", "needs": "ANTENNA", "part": "CC1101 module + 433 MHz antenna (or 868/915 MHz) wired to an ESP32/Arduino running firmware/ from this repo", "price": "8-15 EUR", "match": ["cc1101", "subghz", "rf bridge", "esp32", "arduino", "cp210", "ch340"], "demo": True},
             "spectrum": {"label": "Spectrum (receive only)", "needs": "ANTENNA", "part": "RTL-SDR dongle + telescopic antenna", "price": "25-35 EUR", "match": ["rtl2838", "rtl-sdr", "realtek semiconductor corp. rtl"], "demo": True},
             "nfc": {"label": "NFC 13.56 MHz", "needs": "ADAPTER", "part": "PN532 NFC reader module (USB-UART or I2C)", "price": "8-14 EUR", "match": ["pn532", "acr122", "acr125"], "demo": True},
             "rfid": {"label": "RFID 125 kHz", "needs": "ANTENNA", "part": "RDM6300 125 kHz reader + coil antenna", "price": "5-9 EUR", "match": ["rdm6300", "em4100 reader"], "demo": True},
-            "infrared": {"label": "Infrared", "needs": "ADAPTER", "part": "IR LED + TSOP38238 receiver on a USB serial blaster / Arduino", "price": "3-8 EUR", "match": ["ir blaster", "tsop", "infrared transceiver"], "demo": True},
+            "infrared": {"label": "Infrared", "needs": "ADAPTER", "part": "IR LED (+ TSOP38238 receiver for learning) on the ESP32/Arduino bridge from firmware/", "price": "3-8 EUR", "match": ["ir blaster", "tsop", "infrared transceiver"], "demo": True},
             "ibutton": {"label": "iButton", "needs": "ADAPTER", "part": "DS9490R USB iButton adapter or probe + DS2401 reader", "price": "10-25 EUR", "match": ["ds9490", "ibutton", "dallas usb"], "demo": True},
             "gpio": {"label": "GPIO / UART / I2C / SPI", "needs": "ADAPTER", "part": "USB-UART adapter (CP2102/CH340/FT232) or Raspberry Pi Pico / ESP32 dev board", "price": "3-10 EUR", "match": ["cp210", "ch340", "ch341", "ft232", "usb-serial", "usb serial"], "demo": True},
             "badusb": {"label": "BadUSB", "needs": "ADAPTER", "part": "None for dry-run on this PC. Real HID injection needs a board with native USB HID (RP2040 / Arduino Pro Micro / ESP32-S3)", "price": "5-12 EUR", "match": ["rp2040", "pro micro", "esp32-s3"], "demo": True},
@@ -44,7 +44,22 @@ DEFAULTS = {
     "nfc": {"default_keys": ["FFFFFFFFFFFF", "A0A1A2A3A4A5", "D3F7D3F7D3F7", "000000000000", "B0B1B2B3B4B5"]},
     "badusb": {"type_delay_ms": 12, "allowed_commands": ["REM", "STRING", "STRINGLN", "DELAY", "ENTER", "TAB", "ESC", "GUI", "WINDOWS", "CTRL", "CONTROL", "ALT", "SHIFT", "UP", "DOWN", "LEFT", "RIGHT", "SPACE", "BACKSPACE", "DELETE", "HOME", "END", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "REPEAT", "DEFAULT_DELAY", "DEFAULTDELAY"]},
     "totp": {"digits": 6, "period": 30, "algorithm": "sha1"},
-    "password": {"length": 20, "symbols": "!@#$%^&*()-_=+[]{}"}
+    "password": {"length": 20, "symbols": "!@#$%^&*()-_=+[]{}"},
+    "bridge": {
+        "port": "auto",
+        "baud": 115200,
+        "timeout_sec": 3,
+        "capture_timeout_sec": 30,
+        "chunk_timings": 64,
+        "match": ["cp210", "ch340", "ch341", "ft232", "usb-serial", "usb serial", "esp32", "arduino", "cc1101", "rf bridge"],
+        "confirm_before_tx": True,
+        "remember_tx_confirm": True,
+        "tx_confirm_file": ".killsis_tx_confirmed",
+        "tx_band_mode": "block",
+        "allowed_tx_bands_hz": [[433050000, 434790000], [868000000, 868600000], [869700000, 870000000]],
+        "repeat": 3,
+        "gap_ms": 120
+    }
 }
 
 def load_cfg(path=None):
@@ -619,6 +634,295 @@ def library_list(cfg):
                              "kind": os.path.splitext(name)[1].lstrip(".") or "file"})
     return rows
 
+class BridgeError(Exception):
+    pass
+
+def bridge_cfg(cfg):
+    return cfg.get("bridge", {})
+
+def chunked(items, size):
+    size = max(1, int(size))
+    return [items[i:i + size] for i in range(0, len(items), size)]
+
+def tx_band_check(freq, cfg):
+    bcfg = bridge_cfg(cfg)
+    freq = int(freq)
+    for lo, hi in bcfg.get("allowed_tx_bands_hz", []):
+        if int(lo) <= freq <= int(hi):
+            return True, "inside allowed TX band"
+    bands = ", ".join("%.3f-%.3f MHz" % (lo / 1e6, hi / 1e6) for lo, hi in bcfg.get("allowed_tx_bands_hz", []))
+    return False, "%.3f MHz is outside allowed TX bands (%s)" % (freq / 1e6, bands)
+
+def confirm_tx(cfg, assume_yes=False, ask=None):
+    bcfg = bridge_cfg(cfg)
+    if assume_yes or not bcfg.get("confirm_before_tx", True):
+        return True
+    marker = bcfg.get("tx_confirm_file", ".killsis_tx_confirmed")
+    if bcfg.get("remember_tx_confirm", True) and marker and os.path.exists(marker):
+        return True
+    print(cfg["subghz"].get("legal_note", ""))
+    print("Transmit only to devices you own, on bands legal in your country.")
+    ask = ask or input
+    try:
+        answer = ask("Type yes to transmit: ").strip().lower()
+    except EOFError:
+        return False
+    if answer != "yes":
+        return False
+    if bcfg.get("remember_tx_confirm", True) and marker:
+        try:
+            with open(marker, "w", encoding="utf-8") as f:
+                f.write("confirmed\n")
+        except OSError:
+            pass
+    return True
+
+class Bridge:
+    def __init__(self, ser, cfg, port=""):
+        self.ser = ser
+        self.cfg = cfg
+        self.port = port
+
+    def send_line(self, line):
+        self.ser.write((line.strip() + "\n").encode())
+
+    def read_line(self):
+        raw = self.ser.readline()
+        if not raw:
+            return ""
+        if isinstance(raw, bytes):
+            raw = raw.decode(errors="replace")
+        return raw.strip()
+
+    def command(self, line):
+        self.send_line(line)
+        while True:
+            resp = self.read_line()
+            if not resp:
+                raise BridgeError("bridge timeout waiting for reply to " + line.split()[0])
+            if resp.startswith("OK"):
+                return resp
+            if resp.startswith("ERR"):
+                raise BridgeError("bridge error: " + resp[3:].strip())
+            if resp.startswith("RX_") or resp.startswith("IR_"):
+                continue
+
+    def ping(self):
+        return "KILLSIS-BRIDGE" in self.command("PING")
+
+    def set_freq(self, freq):
+        return self.command("FREQ %d" % int(freq))
+
+    def rssi(self):
+        resp = self.command("RSSI")
+        parts = resp.split()
+        return int(parts[-1]) if parts and parts[-1].lstrip("-").isdigit() else None
+
+    def capture(self, freq, timeout_sec=None):
+        bcfg = bridge_cfg(self.cfg)
+        timeout_sec = timeout_sec or bcfg.get("capture_timeout_sec", 30)
+        self.command("RX_START %d" % int(freq))
+        deadline = time.time() + timeout_sec
+        timings = []
+        total = None
+        try:
+            while time.time() < deadline:
+                line = self.read_line()
+                if not line:
+                    continue
+                if line.startswith("RX_BEGIN"):
+                    parts = line.split()
+                    total = int(parts[2]) if len(parts) > 2 else None
+                    timings = []
+                elif line.startswith("RX_DATA"):
+                    timings.extend(int(x) for x in line.split()[1:])
+                elif line.startswith("RX_END"):
+                    if total is not None and len(timings) != total:
+                        raise BridgeError("captured frame truncated: %d of %d timings" % (len(timings), total))
+                    return {"frequency_hz": int(freq), "timings": timings,
+                            "decoded": decode_ook(timings)}
+                elif line.startswith("ERR"):
+                    raise BridgeError("bridge error: " + line[3:].strip())
+        finally:
+            try:
+                self.command("RX_STOP")
+            except BridgeError:
+                pass
+        raise BridgeError("no signal captured in %s seconds" % timeout_sec)
+
+    def send_raw(self, freq, timings, repeat=None, gap_ms=None):
+        bcfg = bridge_cfg(self.cfg)
+        repeat = int(repeat or bcfg.get("repeat", 3))
+        gap_ms = int(gap_ms if gap_ms is not None else bcfg.get("gap_ms", 120))
+        timings = [int(t) for t in timings]
+        self.command("TX_RAW %d %d %d %d" % (int(freq), repeat, gap_ms, len(timings)))
+        for part in chunked(timings, bcfg.get("chunk_timings", 64)):
+            self.send_line("TX_DATA " + " ".join(str(t) for t in part))
+        return self.command("TX_GO")
+
+    def send_key(self, freq, protocol, key_hex, bits, te, repeat=None, gap_ms=None):
+        bcfg = bridge_cfg(self.cfg)
+        repeat = int(repeat or bcfg.get("repeat", 3))
+        gap_ms = int(gap_ms if gap_ms is not None else bcfg.get("gap_ms", 120))
+        proto = str(protocol).strip().lower().replace(" ", "_")
+        return self.command("TX_KEY %d %s %s %d %d %d %d" %
+                            (int(freq), proto, str(key_hex).replace(" ", ""), int(bits), int(te), repeat, gap_ms))
+
+    def ir_send(self, protocol, address, command, repeat=1):
+        return self.command("IR_TX %s %d %d %d" % (str(protocol).lower(), int(address), int(command), int(repeat)))
+
+    def ir_send_raw(self, timings, carrier_hz=38000, repeat=1):
+        bcfg = bridge_cfg(self.cfg)
+        timings = [int(t) for t in timings]
+        self.command("IR_RAW %d %d %d" % (int(carrier_hz), int(repeat), len(timings)))
+        for part in chunked(timings, bcfg.get("chunk_timings", 64)):
+            self.send_line("IR_DATA " + " ".join(str(t) for t in part))
+        return self.command("IR_GO")
+
+def open_serial(port, cfg):
+    try:
+        import serial
+    except Exception:
+        raise BridgeError("pyserial is not installed. Run: pip install pyserial")
+    bcfg = bridge_cfg(cfg)
+    return serial.Serial(port, int(bcfg.get("baud", 115200)),
+                         timeout=float(bcfg.get("timeout_sec", 3)))
+
+def bridge_candidates(cfg, devices=None):
+    bcfg = bridge_cfg(cfg)
+    wanted = bcfg.get("port", "auto")
+    if wanted and wanted != "auto":
+        return [wanted]
+    if devices is None:
+        devices = scan_devices(cfg)
+    needles = [n.lower() for n in bcfg.get("match", [])]
+    ports = []
+    for dev in devices:
+        where = dev.get("where", "")
+        if not (where.startswith("/dev/") or re.match(r"COM\d+$", where)):
+            continue
+        name = dev.get("name", "").lower()
+        if not needles or any(n in name for n in needles):
+            ports.append(where)
+    return ports
+
+def find_bridge(cfg, devices=None, opener=None, port=None):
+    opener = opener or open_serial
+    candidates = [port] if port else bridge_candidates(cfg, devices)
+    errors = []
+    for cand in candidates:
+        try:
+            ser = opener(cand, cfg)
+            bridge = Bridge(ser, cfg, cand)
+            time.sleep(0.2)
+            if bridge.ping():
+                return bridge
+            errors.append(cand + ": no bridge reply")
+        except Exception as e:
+            errors.append(cand + ": " + str(e))
+    return None
+
+def no_bridge_text(cfg):
+    info = cfg["hardware"]["modules"]["subghz"]
+    return ("=" * 64 + "\nNEEDS ANTENNA: Sub-GHz capture / clone / retransmit" +
+            "\nRequired: " + info["part"] + "  (~" + info["price"] + ")" +
+            "\nWire the CC1101 to an ESP32/Arduino, flash firmware/esp32_cc1101.ino" +
+            "\n(or arduino_cc1101.ino), plug it in over USB, then retry." +
+            "\nWiring table is in README.md. Analyzers and demo still work.\n" + "=" * 64)
+
+def require_bridge(cfg, port=None):
+    bridge = find_bridge(cfg, port=port)
+    if bridge is None:
+        print(no_bridge_text(cfg))
+        raise BridgeError("no CC1101 bridge found on serial ports")
+    print("[READY] bridge on " + str(bridge.port))
+    return bridge
+
+def save_capture_sub(path, freq, timings):
+    lines = []
+    for part in chunked([int(t) for t in timings], 16):
+        lines.append(("RAW_Data", " ".join(str(t) for t in part)))
+    write_kv_file(path, [("Filetype", "Flipper SubGhz RAW File"), ("Version", "1"),
+                         ("Frequency", int(freq)),
+                         ("Preset", "FuriHalSubGhzPresetOok650Async"),
+                         ("Protocol", "RAW")] + lines)
+    return path
+
+def load_sub_signal(path):
+    data = parse_kv_file(path)
+    freq = int(data.get("Frequency") or 433920000)
+    pulses = [p for p in data.get("_raw_lines", []) if isinstance(p, int)]
+    if pulses:
+        return {"frequency_hz": freq, "timings": pulses, "protocol": "RAW"}
+    if data.get("Key"):
+        return {"frequency_hz": freq, "protocol": data.get("Protocol", "Princeton"),
+                "key": data["Key"].replace(" ", ""), "bits": int(data.get("Bit") or 24),
+                "te": int(data.get("TE") or 350)}
+    raise ValueError("no RAW_Data or Key found in " + path)
+
+def guard_tx(freq, cfg, assume_yes=False):
+    ok, msg = tx_band_check(freq, cfg)
+    if not ok:
+        mode = bridge_cfg(cfg).get("tx_band_mode", "block")
+        print("WARNING: " + msg)
+        if mode == "block":
+            raise BridgeError("TX blocked: " + msg + ". Edit bridge.allowed_tx_bands_hz in config if this band is legal for you.")
+    if not confirm_tx(cfg, assume_yes):
+        raise BridgeError("TX cancelled by user")
+
+def sub_capture(cfg, freq=None, out=None, port=None, timeout_sec=None, bridge=None):
+    freq = int(freq or cfg["subghz"]["frequencies_hz"][1])
+    bridge = bridge or require_bridge(cfg, port)
+    print("Listening on %.3f MHz, press the remote button..." % (freq / 1e6))
+    cap = bridge.capture(freq, timeout_sec)
+    out = out or os.path.join(cfg.get("library_dir", "captures"),
+                              "clone_%d.sub" % int(time.time()))
+    folder = os.path.dirname(out)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    save_capture_sub(out, cap["frequency_hz"], cap["timings"])
+    cap["saved"] = out
+    cap["pulses"] = len(cap["timings"])
+    return cap
+
+def sub_send(cfg, path, repeat=None, gap_ms=None, port=None, assume_yes=False, bridge=None):
+    sig = load_sub_signal(path)
+    guard_tx(sig["frequency_hz"], cfg, assume_yes)
+    bridge = bridge or require_bridge(cfg, port)
+    if sig["protocol"] == "RAW":
+        resp = bridge.send_raw(sig["frequency_hz"], sig["timings"], repeat, gap_ms)
+        sent = {"file": path, "frequency_hz": sig["frequency_hz"],
+                "pulses": len(sig["timings"]), "reply": resp}
+    else:
+        resp = bridge.send_key(sig["frequency_hz"], sig["protocol"], sig["key"],
+                               sig["bits"], sig["te"], repeat, gap_ms)
+        sent = {"file": path, "frequency_hz": sig["frequency_hz"],
+                "protocol": sig["protocol"], "key": sig["key"], "reply": resp}
+    sent["repeat"] = int(repeat or bridge_cfg(cfg).get("repeat", 3))
+    return sent
+
+def load_ir_signal(path):
+    data = parse_kv_file(path)
+    raw = [p for p in data.get("_raw_lines", []) if isinstance(p, int)]
+    if raw:
+        return {"timings": raw, "carrier_hz": int(data.get("frequency") or 38000)}
+    proto = (data.get("protocol") or "NEC").strip()
+    def first_byte(value):
+        parts = str(value or "0").split()
+        return int(parts[0], 16) if parts else 0
+    return {"protocol": proto, "address": first_byte(data.get("address")),
+            "command": first_byte(data.get("command"))}
+
+def ir_send(cfg, path, repeat=1, port=None, bridge=None):
+    sig = load_ir_signal(path)
+    bridge = bridge or require_bridge(cfg, port)
+    if "timings" in sig:
+        resp = bridge.ir_send_raw(sig["timings"], sig["carrier_hz"], repeat)
+    else:
+        resp = bridge.ir_send(sig["protocol"], sig["address"], sig["command"], repeat)
+    return {"file": path, "signal": sig, "reply": resp}
+
+
 def menu(cfg):
     mods = list(cfg["hardware"]["modules"].keys())
     status = {r["module"]: r for r in hardware_status(cfg)}
@@ -665,10 +969,10 @@ def main(argv=None):
     sub.add_parser("hardware")
     sub.add_parser("menu")
     p = sub.add_parser("demo"); p.add_argument("module")
-    p = sub.add_parser("sub"); p.add_argument("action", choices=["analyze", "make", "demo"]); p.add_argument("path", nargs="?"); p.add_argument("--freq", type=int); p.add_argument("--code", default="0xA5C3F1")
+    p = sub.add_parser("sub"); p.add_argument("action", choices=["analyze", "make", "demo", "capture", "send", "clone"]); p.add_argument("path", nargs="?"); p.add_argument("--freq", type=int); p.add_argument("--code", default="0xA5C3F1"); p.add_argument("--out"); p.add_argument("--port"); p.add_argument("--timeout", type=float); p.add_argument("--repeat", type=int); p.add_argument("--gap", type=int); p.add_argument("--yes", action="store_true"); p.add_argument("--send", action="store_true")
     p = sub.add_parser("nfc"); p.add_argument("action", choices=["analyze", "ndef-text", "ndef-uri", "demo"]); p.add_argument("value", nargs="?")
     p = sub.add_parser("rfid"); p.add_argument("action", choices=["em4100-encode", "em4100-decode", "wiegand-encode", "wiegand-decode", "demo"]); p.add_argument("a", nargs="?"); p.add_argument("b", nargs="?")
-    p = sub.add_parser("ir"); p.add_argument("action", choices=["nec-encode", "nec-decode", "samsung-encode", "rc5-encode", "analyze", "demo"]); p.add_argument("a", nargs="?"); p.add_argument("b", nargs="?")
+    p = sub.add_parser("ir"); p.add_argument("action", choices=["nec-encode", "nec-decode", "samsung-encode", "rc5-encode", "analyze", "demo", "send"]); p.add_argument("a", nargs="?"); p.add_argument("b", nargs="?"); p.add_argument("--port"); p.add_argument("--repeat", type=int, default=1)
     p = sub.add_parser("ibutton"); p.add_argument("hex")
     sub.add_parser("gpio")
     p = sub.add_parser("badusb"); p.add_argument("action", choices=["validate", "run"]); p.add_argument("path"); p.add_argument("--confirm", action="store_true")
@@ -690,6 +994,19 @@ def main(argv=None):
             need_banner(args.module, cfg)
             return show(demo_signal(args.module, cfg))
         if cmd == "sub":
+            if args.action in ("capture", "send", "clone"):
+                if args.action == "capture":
+                    cap = sub_capture(cfg, args.freq, args.out or args.path, args.port, args.timeout)
+                    cap.pop("timings", None)
+                    return show(cap)
+                if args.action == "send":
+                    return show(sub_send(cfg, args.path, args.repeat, args.gap, args.port, args.yes))
+                cap = sub_capture(cfg, args.freq, args.out or args.path, args.port, args.timeout)
+                result = {"cloned": cap["saved"], "frequency_hz": cap["frequency_hz"],
+                          "pulses": cap["pulses"], "decoded": cap["decoded"]}
+                if args.send:
+                    result["replay"] = sub_send(cfg, cap["saved"], args.repeat, args.gap, args.port, args.yes)
+                return show(result)
             need_banner("subghz", cfg)
             print(cfg["subghz"].get("legal_note", ""))
             if args.action == "analyze":
@@ -725,6 +1042,8 @@ def main(argv=None):
             return show(demo_signal("rfid", cfg))
         if cmd == "ir":
             need_banner("infrared", cfg)
+            if args.action == "send":
+                return show(ir_send(cfg, args.a, args.repeat, args.port))
             if args.action in ("nec-encode", "samsung-encode"):
                 t = nec_encode(int(args.a, 0), int(args.b, 0), args.action.startswith("samsung"))
                 return show({"timings_us": t, "decoded": nec_decode(t)})
@@ -774,7 +1093,7 @@ def main(argv=None):
                          "sha256": hashlib.sha256(raw).hexdigest()})
         if cmd == "library":
             return show(library_list(cfg))
-    except (ValueError, FileNotFoundError, KeyError) as e:
+    except (ValueError, FileNotFoundError, KeyError, BridgeError) as e:
         print("Error: " + str(e), file=sys.stderr)
         return 2
     return 0
